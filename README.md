@@ -1,374 +1,361 @@
-\# Kitab mağazası data pipeline-ı
+# Bookstore Data Pipeline
 
+A small data engineering project that cleans messy CSV files from an online bookstore, loads the cleaned data into a SQLite database, and answers business questions using SQL.
 
+## Idea
 
-Kiçik bir onlayn kitab mağazasının səliqəsiz CSV fayllarını Python ilə təmizləyib SQLite bazasına yükləyirəm. Sonra bazada 5 sual üçün SQL sorğuları yazmışam.
+The goal of this project is to transform inconsistent raw bookstore data into structured, reliable data that can be used for analysis.
 
+I used Python to clean the CSV files, handle duplicates and inconsistencies, validate the data, and load it into SQLite. After that, I wrote SQL queries to analyze sales, revenue, customers, books, and categories.
 
+I chose SQLite because it is built into Python, requires no separate installation, and supports window functions. The project can be run locally with a few commands.
 
-Bazanı SQLite seçdim, çünki Python-un içindədir, ayrıca quraşdırma lazım deyil və window function-ları dəstəkləyir. Layihəni hər kəs bir neçə əmrlə işə sala bilər.
+## How to Run
 
-
-
-\## Necə işə salmaq
-
-
-
-Python 3.9 və ya daha yeni lazımdır. Kitabxana olaraq yalnız `pandas` işlədilir.
-
-
+Python 3.9 or newer is required. The only external Python library used is `pandas`.
 
 ```bash
-
 git clone https://github.com/Nurana100/bookstore-data-pipeline.git
-
 cd bookstore-data-pipeline
 
 python -m venv .venv
 
-source .venv/bin/activate          # Windows-da: .venv\\Scripts\\activate
+# Activate the environment
+# Windows:
+.venv\Scripts\activate
+# macOS/Linux:
+source .venv/bin/activate
 
 pip install -r requirements.txt
 
+# 1. Clean the data and load it into the database
+python pipeline.py
 
+# 2. Run the five SQL queries
+python run_queries.py
 
-python pipeline.py                 # 1) məlumatı təmizləyir və bazaya yükləyir
-
-python run\_queries.py              # 2) 5 sualın nəticəsini göstərir
-
-python pipeline.py --incremental   # 3) (bonus) 1 noyabr faylını üstünə əlavə edir
-
+# 3. (Bonus) Load the November 1 data incrementally
+python pipeline.py --incremental
 ```
 
+The pipeline can be run multiple times without duplicating data. To start from scratch, delete `bookstore.db`.
 
+## Project Structure
 
-`pipeline.py`-ı istədiyiniz qədər işlədə bilərsiniz, məlumat ikiləşmir. Sıfırdan başlamaq üçün `bookstore.db` faylını silin.
-
-
-
-\## Fayllar
-
-
-
+```text
+bookstore-data-pipeline/
+│
+├── data/
+│   └── raw/                 # Original CSV files (unchanged)
+│
+├── cleaning.py              # Data cleaning rules
+├── pipeline.py              # Main pipeline
+├── checks.py                # Data validation checks
+├── run_queries.py           # Runs and displays SQL query results
+│
+├── sql/
+│   ├── schema.sql           # Database schema
+│   └── queries/
+│       ├── q1_monthly_revenue.sql
+│       ├── q2_top5_books.sql
+│       ├── q3_revenue_by_city.sql
+│       ├── q4_repeat_customers.sql
+│       └── q5_top_book_per_category.sql
+│
+├── requirements.txt
+└── bookstore.db              # SQLite database (generated)
 ```
 
-data/raw/            orijinal CSV faylları (dəyişdirməmişəm)
+## Data Cleaning
 
-cleaning.py          təmizləmə qaydaları
+The raw CSV files contained inconsistencies, duplicates, missing values, and formatting problems. I applied the following cleaning rules.
 
-pipeline.py          əsas skript: oxuyur, təmizləyir, bazaya yazır
-
-checks.py            yükləmədən sonra məlumatı yoxlayır
-
-run\_queries.py       SQL sorğularını işlədib nəticəni göstərir
-
-sql/schema.sql       cədvəllərin quruluşu
-
-sql/queries/         q1-dən q5-ə qədər SQL faylları
-
-```
-
-
-
-\## Məlumatda tapdığım problemlər və nə etdim
-
-
-
-| Fayl | Problem | Nə etdim | Niyə |
-
+| Dataset | Problem | Solution | Reason |
 |---|---|---|---|
+| Customers | 6 duplicate customers with the same `customer_id`, but names differed only in capitalization | Normalized names and removed duplicates. 326 rows became 320 | The records had the same ID and no other differences |
+| Customers | 15 different city spellings (`Baki`, `BAKU`, ` Bakı`, `Gence`, `GANJA`, `Sheki`, etc.) | Standardized into 5 cities: Bakı, Sumqayıt, Gəncə, Şəki, Lənkəran | Prevents the same city from appearing as multiple categories |
+| Customers | Signup dates in 3 different formats | Converted all dates to `YYYY-MM-DD` | Makes date handling consistent |
+| Customers | 21 missing emails | Kept as `NULL` | Missing information should not be invented; emails were not needed for the queries |
+| Products | 11 different category spellings | Standardized into 5 categories: Biznes, Tarix, Uşaq kitabları, Texnologiya, Bədii ədəbiyyat | Makes category analysis consistent |
+| Products | `IT` and `Texnologiya` used separately | Merged into `Texnologiya` | Both represent the same category |
+| Products | Prices in formats such as `22 AZN`, `25,00`, `12.5 AZN` | Removed `AZN`, replaced commas with dots, converted to numeric values | Required for calculations |
+| Products | 2 missing book prices (`P001`, `P045`) | Filled with 12.50 and 18.00 using order data | Order prices matched the catalog prices for all other books |
+| Orders | 25 exact duplicate rows | Removed duplicates. 2,425 rows became 2,400 | Prevents revenue from being counted twice |
+| Orders | Status values such as `completed`, `Completed`, `COMPLETED` | Converted all statuses to lowercase | Consistent status filtering |
+| Orders | Dates in 3 different formats | Converted to `YYYY-MM-DD HH:MM:SS` | Makes monthly analysis possible |
+| Orders | 18 rows with negative quantities | Removed the negative sign | Assumed these were data-entry errors because prices were positive and refund cases had a separate `refunded` status |
+| Orders | 44 orders with missing `customer_id` | Kept orders and left `customer_id` as `NULL` | Preserves sales revenue even when the customer is unknown |
+| Orders | 27 rows referenced a nonexistent book `P999` (26 after duplicate removal) | Excluded from main tables and saved in `rejected_orders` with the rejection reason | The book and its category could not be identified |
 
-| customers | 6 müştəri iki dəfə yazılıb. `customer\_id` eynidir, ad yalnız hərf böyüklüyünə görə fərqlənir (`ELNUR HƏSƏNLI` və `Elnur Həsənli`) | Adları səliqəyə saldım, təkrarı sildim. 326 sətir 320 oldu | Başqa heç nə fərqlənmir, deməli eyni adamdır |
+Some cleaning decisions involved assumptions, particularly negative quantities. In a real project, I would confirm these with the data owner before changing them.
 
-| customers | Şəhər 15 müxtəlif yazılışdadır (`Baki`, `BAKU`, ` Bakı`, `Gence`, `GANJA`, `Sheki`...) | 5 şəhərə gətirdim: Bakı, Sumqayıt, Gəncə, Şəki, Lənkəran | Yoxsa eyni şəhər bir neçə sətrə bölünərdi |
+## Revenue Definition
 
-| customers | Qeydiyyat tarixi 3 formatda: `2024-07-04`, `14/03/2025`, `19.06.2025` | Hamısını `YYYY-MM-DD` etdim. Nöqtəli və slash-lı tarixləri gün.ay.il oxudum | Çoxunda ilk rəqəm 12-dən böyükdür (məs. `31.12.2024`), ikinci rəqəm isə heç vaxt. Deməli ilk rəqəm gündür |
+**Revenue includes only orders with `completed` status.**
 
-| customers | 21 müştərinin e-poçtu boşdur | Boş saxladım (`NULL`) | E-poçtu özüm uydura bilmərəm, sualların heç birinə lazım deyil |
+- `completed`: included in revenue
+- `cancelled`: excluded
+- `refunded`: excluded because the payment was returned
 
-| products | Kateqoriya 11 müxtəlif yazılışdadır (`biznes `, `TARIX`, `usaq kitablari`, `BƏDİİ`, `IT`...) | 5 kateqoriyaya gətirdim: Biznes, Tarix, Uşaq kitabları, Texnologiya, Bədii ədəbiyyat | 5-ci sual kateqoriya üzrədir |
+For repeat customer analysis, I also count only completed orders.
 
-| products | `IT` və `Texnologiya` ayrı yazılıb | Birləşdirdim, `Texnologiya` etdim | Mənası eynidir. Bu mənim qərarımdır, `cleaning.py`-da bir sətri dəyişməklə geri qaytarmaq olar |
-
-| products | Qiymət müxtəlif formatdadır: `22 AZN`, `25,00`, `12.5 AZN` | `AZN` sözünü atdım, vergülü nöqtə etdim, rəqəmə çevirdim | Cəmləmək üçün rəqəm lazımdır |
-
-| products | 2 kitabın (P001, P045) qiyməti boşdur | Sifarişlərdəki qiymətdən götürdüm: P001 = 12.50, P045 = 18.00 | Əvvəl yoxladım: qiyməti məlum olan bütün kitablarda sifariş qiyməti kitabın qiymətinə bərabərdir, deməli bu etibarlıdır |
-
-| orders | 25 tam eyni təkrar sətir | Sildim. 2425 sətir 2400 oldu | Yoxsa gəlir iki dəfə sayılardı |
-
-| orders | `status` müxtəlif yazılıb: `completed`, `Completed`, `COMPLETED` | Hamısını kiçik hərflə yazdım | Üçü eyni statusdur |
-
-| orders | Tarix 3 formatda: `2026-10-28T03:29:40`, `2026-09-06 17:19:32`, `05.10.2026 22:15` | Hamısını `YYYY-MM-DD HH:MM:SS` etdim | Ay-ay qruplaşdırmaq üçün |
-
-| orders | 18 sətirdə miqdar mənfidir (`-1`, `-4`...) | Mənfi işarəni atdım (`-1` oldu `1`) | Qiymət müsbətdir və status adi statusdur (çoxu `completed`). Geri qaytarma üçün ayrıca `refunded` statusu var. Ona görə mən bunu yazı səhvi saydım. \*\*Bu mənim fərziyyəmdir.\*\* Real işdə kimdənsə soruşardım |
-
-| orders | 44 sifarişdə `customer\_id` boşdur | Sifarişi saxladım, müştərisi boş qaldı (`NULL`) | Satış olub, silsəm gəliri az göstərərdim. Yalnız şəhər üzrə hesabata düşmür |
-
-| orders | 27 sətir `P999` kitabına aiddir, belə kitab yoxdur (təkrarlar silinəndən sonra 26 sifariş) | Əsas cədvələ yükləmədim, `rejected\_orders` cədvəlinə səbəbi ilə yazdım | Hansı kitab və kateqoriya olduğu bilinmir. Silmədim, sonra baxmaq olar |
-
-
-
-\### Gəlirə nəyi daxil etdim
-
-
-
-\*\*Gəlir yalnız `completed` (tamamlanmış) sifarişlərin cəmidir.\*\* Ləğv edilmiş sifariş heç vaxt satış olmayıb. Geri qaytarılmış sifarişdə isə pul geri verilib. 4-cü sualda (təkrar alıcılar) da yalnız `completed` sifarişləri saydım. Bu şərt hər SQL faylında `WHERE status = 'completed'` kimi görünür.
-
-
-
-\## Bazanın quruluşu
-
-
-
-Bir əsas cədvəl və iki köməkçi cədvəl:
-
-
-
-```
-
-dim\_customer (customer\_id, full\_name, city, signup\_date, email)
-
-&#x20;       ^
-
-&#x20;       |
-
-fact\_orders (order\_id, order\_ts, customer\_id, product\_id,
-
-&#x20;            quantity, unit\_price, line\_total, status)
-
-&#x20;       |
-
-&#x20;       v
-
-dim\_product (product\_id, title, category, price)
-
-
-
-rejected\_orders (order\_id, reason, raw\_row)   <- yüklənə bilməyən sətirlər
-
-```
-
-
-
-\- \*\*`fact\_orders`:\*\* hər sətir bir sifarişdir. Hər sifarişdə yalnız bir kitab var, ona görə ayrıca "sifariş sətirləri" cədvəli lazım olmadı. Burada rəqəmlər və baş verənlər durur: miqdar, məbləğ, status, vaxt.
-
-\- \*\*`dim\_customer` və `dim\_product`:\*\* adam və kitab haqqında məlumat (şəhər, kateqoriya). Hər sualda əsas cədvəli bunlardan biri ilə birləşdirib qruplaşdırıram.
-
-\- \*\*`line\_total`\*\* = miqdar x qiymət. Əvvəlcədən hesablayıb saxladım ki, hər sorğuda təkrar yazmayım.
-
-\- Bazaya qaydalar da qoydum: `order\_id` təkrarlana bilməz, miqdar 0-dan böyük olmalıdır, status yalnız `completed`, `cancelled` və ya `refunded` ola bilər, sifarişdəki kitab `dim\_product`-da olmalıdır. Beləliklə baza səhv məlumatı özü qəbul etmir.
-
-\- Ayrıca tarix cədvəli düzəltmədim. Yalnız aylara görə baxıram, ona görə `strftime('%Y-%m', order\_ts)` kifayətdir.
-
-
-
-\## Skripti təkrar işlədəndə məlumat niyə ikiləşmir
-
-
-
-Hər cədvəldə unikal açar var (`order\_id`, `customer\_id`, `product\_id`). Bazaya yazanda belə edirəm:
-
-
+This filter is explicitly used in the SQL queries:
 
 ```sql
-
-INSERT INTO fact\_orders (...) VALUES (...)
-
-ON CONFLICT(order\_id) DO UPDATE SET ...
-
+WHERE status = 'completed'
 ```
 
+## Database Schema
 
+The database contains two dimension tables, one fact table, and one additional table for rejected orders.
 
-Mənası: sətir yoxdursa əlavə et, artıq varsa yenisini əlavə etmə, köhnəni yenilə. Skripti iki dəfə işlədib bütün cədvəllərin məzmununu müqayisə etdim, eynidir. Bütün yazma bir tranzaksiyadadır: ortada xəta olsa, yarımçıq məlumat qalmır.
+```text
+dim_customer
+(customer_id, full_name, city, signup_date, email)
+       │
+       │
+       ▼
+fact_orders
+(order_id, order_ts, customer_id, product_id,
+ quantity, unit_price, line_total, status)
+       │
+       │
+       ▼
+dim_product
+(product_id, title, category, price)
 
+rejected_orders
+(order_id, reason, raw_row)
+```
 
+### Tables
 
-\## SQL nəticələri
+- **`fact_orders`** — Contains order data, including quantity, price, status, timestamp, and line total. Each order contains only one book, so a separate order-items table was unnecessary for this dataset.
+- **`dim_customer`** — Contains customer information such as name, city, signup date, and email.
+- **`dim_product`** — Contains book information such as title, category, and price.
+- **`rejected_orders`** — Stores records that could not be loaded into the main database, together with the reason and raw row data.
 
+The `line_total` column is calculated as:
 
+```text
+line_total = quantity × unit_price
+```
 
-Bunlar `python pipeline.py`-dan sonrakı nəticələrdir (yalnız ilk 3 fayl yüklənib). Sorğular `sql/queries/` qovluğundadır.
+### Database Constraints
 
+I added database-level constraints to prevent invalid data from being loaded:
 
+- `order_id`, `customer_id`, and `product_id` must be unique in their respective tables.
+- Quantity must be greater than zero.
+- Status must be one of `completed`, `cancelled`, or `refunded`.
+- Every order's `product_id` must exist in `dim_product`.
 
-\*\*1. Ay üzrə gəlir və sifariş sayı\*\* (\[q1](sql/queries/q1\_monthly\_revenue.sql))
+I did not create a separate date dimension because monthly analysis only required SQLite's `strftime('%Y-%m', order_ts)`.
 
+## Idempotency
 
+The pipeline is designed to be idempotent, meaning it can be executed multiple times without creating duplicate records.
 
-| month | revenue | completed\_orders | all\_orders |
+I used SQLite's upsert functionality:
 
+```sql
+INSERT INTO fact_orders (...)
+VALUES (...)
+ON CONFLICT(order_id) DO UPDATE SET ...
+```
+
+If an order does not exist, it is inserted. If it already exists, its values are updated instead of inserting a duplicate.
+
+I tested this by running the pipeline twice and comparing the database contents. The tables remained unchanged after the second run.
+
+All database writes are performed within a transaction, so if an error occurs during loading, incomplete changes are not left in the database.
+
+## SQL Analysis
+
+I wrote five SQL queries to answer business questions about the bookstore.
+
+### 1. Monthly Revenue and Order Count
+
+**Question:** How much revenue and how many orders were generated each month?
+
+[View SQL query](sql/queries/q1_monthly_revenue.sql)
+
+| Month | Revenue (AZN) | Completed Orders | All Orders |
 |---|---:|---:|---:|
+| 2026-08 | 15,418.60 | 650 | 803 |
+| 2026-09 | 14,857.90 | 612 | 754 |
+| 2026-10 | 15,267.00 | 674 | 817 |
 
-| 2026-08 | 15418.60 | 650 | 803 |
+`all_orders` is included for comparison and contains all order statuses. Revenue and `completed_orders` include only completed orders.
 
-| 2026-09 | 14857.90 | 612 | 754 |
+### 2. Top 5 Best-Selling Books by Revenue
 
-| 2026-10 | 15267.00 | 674 | 817 |
+**Question:** Which five books generated the highest revenue?
 
+[View SQL query](sql/queries/q2_top5_books.sql)
 
-
-`all\_orders` müqayisə üçündür (ləğv və geri qaytarılanlar daxil). Gəlir və `completed\_orders` yalnız tamamlanmış sifarişlərdən hesablanıb.
-
-
-
-\*\*2. Gəlirə görə ən çox satan 5 kitab\*\* (\[q2](sql/queries/q2\_top5\_books.sql))
-
-
-
-| product\_id | title | category | revenue |
-
+| Product ID | Title | Category | Revenue (AZN) |
 |---|---|---|---:|
+| P038 | Kitab 38 | Tarix | 2,135.00 |
+| P022 | Kitab 22 | Texnologiya | 1,680.00 |
+| P007 | Kitab 7 | Biznes | 1,505.00 |
+| P006 | Kitab 6 | Biznes | 1,495.00 |
+| P053 | Kitab 53 | Tarix | 1,435.20 |
 
-| P038 | Kitab 38 | Tarix | 2135.00 |
+### 3. Revenue and Customer Count by City
 
-| P022 | Kitab 22 | Texnologiya | 1680.00 |
+**Question:** Which cities generate the most revenue?
 
-| P007 | Kitab 7 | Biznes | 1505.00 |
+[View SQL query](sql/queries/q3_revenue_by_city.sql)
 
-| P006 | Kitab 6 | Biznes | 1495.00 |
-
-| P053 | Kitab 53 | Tarix | 1435.20 |
-
-
-
-\*\*3. Şəhər üzrə gəlir və müştəri sayı\*\* (\[q3](sql/queries/q3\_revenue\_by\_city.sql))
-
-
-
-| city | customers | buyers | revenue |
-
+| City | Customers | Buyers | Revenue (AZN) |
 |---|---:|---:|---:|
+| Bakı | 182 | 181 | 25,182.90 |
+| Gəncə | 55 | 55 | 7,424.90 |
+| Sumqayıt | 51 | 51 | 6,927.40 |
+| Şəki | 21 | 21 | 3,395.70 |
+| Lənkəran | 11 | 11 | 1,746.40 |
 
-| Bakı | 182 | 181 | 25182.90 |
+- `customers`: all registered customers in each city.
+- `buyers`: customers with at least one completed order.
 
-| Gəncə | 55 | 55 | 7424.90 |
+Orders without a `customer_id` are excluded from city-level analysis because their city is unknown.
 
-| Sumqayıt | 51 | 51 | 6927.40 |
+### 4. Repeat Customer Percentage
 
-| Şəki | 21 | 21 | 3395.70 |
+**Question:** What percentage of customers placed more than one order?
 
-| Lənkəran | 11 | 11 | 1746.40 |
+[View SQL query](sql/queries/q4_repeat_customers.sql)
 
-
-
-`customers` şəhərdə qeydiyyatdan keçən bütün müştərilərdir. `buyers` ən azı bir tamamlanmış sifariş verənlərdir. Müştərisi boş olan sifarişlər hansı şəhərə aid olduğu bilinmədiyi üçün bura düşmür.
-
-
-
-\*\*4. Müştərilərin neçə faizi 1-dən çox sifariş verib?\*\* (\[q4](sql/queries/q4\_repeat\_customers.sql))
-
-
-
-| buyers | repeat\_buyers | repeat\_percent |
-
+| Buyers | Repeat Buyers | Repeat Percentage |
 |---:|---:|---:|
+| 319 | 315 | 98.7% |
 
-| 319 | 315 | 98.7 |
+The percentage is calculated among customers who made at least one completed purchase.
 
+The percentage is unusually high because the dataset is synthetic, and customers have approximately seven orders on average.
 
+### 5. Top Book in Each Category
 
-Faizi ən azı bir tamamlanmış sifarişi olan müştərilərdən hesabladım. Məlumat uydurmadır və hər müştəri təxminən 7 sifariş verib, ona görə faiz belə yüksək çıxıb.
+**Question:** Which book generated the highest revenue in each category?
 
+[View SQL query](sql/queries/q5_top_book_per_category.sql)
 
+This query uses the SQL window function `RANK()`:
 
-\*\*5. Hər kateqoriyada gəlirə görə 1-ci kitab\*\* (\[q5](sql/queries/q5\_top\_book\_per\_category.sql), `RANK() OVER (PARTITION BY category ...)`)
+```sql
+RANK() OVER (
+    PARTITION BY category
+    ORDER BY revenue DESC
+)
+```
 
+| Category | Top Book | Revenue (AZN) |
+|---|---|---:|
+| Biznes | Kitab 7 | 1,505.00 |
+| Bədii ədəbiyyat | Kitab 29 | 1,232.00 |
+| Tarix | Kitab 38 | 2,135.00 |
+| Texnologiya | Kitab 22 | 1,680.00 |
+| Uşaq kitabları | Kitab 3 | 1,144.00 |
 
+I used `RANK()` instead of `ROW_NUMBER()` because `RANK()` allows multiple books to share first place if their revenue is tied. There were no ties in this dataset.
 
-| category | title | revenue |
+## Bonus 1: Incremental Loading
 
-|---|---|---|
+I added an incremental loading feature:
 
-| Biznes | Kitab 7 | 1505.00 |
+```bash
+python pipeline.py --incremental
+```
 
-| Bədii ədəbiyyat | Kitab 29 | 1232.00 |
+It loads `orders_2026_11_01.csv` into the existing database.
 
-| Tarix | Kitab 38 | 2135.00 |
+The file contains 68 rows:
 
-| Texnologiya | Kitab 22 | 1680.00 |
+- 60 new orders
+- 8 existing orders whose status changed from `completed` to `refunded`
 
-| Uşaq kitabları | Kitab 3 | 1144.00 |
+The same upsert logic handles both new and updated orders.
 
+| Result | Value |
+|---|---:|
+| Orders before incremental load | 2,374 |
+| New orders | +60 |
+| Orders after incremental load | 2,434 |
+| Duplicate orders created | 0 |
 
+Running the incremental command a second time results in:
 
-İki kitabın gəliri eyni olsa, `RANK()` ikisini də göstərər (`ROW\_NUMBER()` yalnız birini göstərərdi). Bu məlumatda belə hal yoxdur.
+- 0 new orders
+- 0 changed orders
+- No duplicate records
 
+### Updated Monthly Revenue
 
+After incremental loading, the monthly revenue query returns:
 
-\## Bonus 1: yeni faylı üstünə yükləmək
-
-
-
-`python pipeline.py --incremental` əmri `orders\_2026\_11\_01.csv` faylını mövcud məlumatın üstünə yükləyir. Faylda 68 sətir var: \*\*60-ı yeni sifariş, 8-i köhnə sifarişdir ki, statusu dəyişib\*\* (hamısı `completed`-dən `refunded`-ə). Eyni "varsa yenilə, yoxdursa əlavə et" qaydası hər ikisini həll edir.
-
-
-
-\- `fact\_orders` 2374 sətirdən 2434 sətrə çatdı (+60), təkrar yoxdur.
-
-\- Əmri ikinci dəfə işlədəndə: 0 yeni, 0 dəyişən, cədvəl eynidir.
-
-\- 1-ci sorğunu yenidən işlədəndə:
-
-
-
-| month | revenue | completed\_orders | all\_orders |
-
+| Month | Revenue (AZN) | Completed Orders | All Orders |
 |---|---:|---:|---:|
-
-| 2026-08 | 15381.60 | 648 | 803 |
-
-| 2026-09 | 14809.40 | 609 | 754 |
-
-| 2026-10 | 15216.00 | 671 | 817 |
-
+| 2026-08 | 15,381.60 | 648 | 803 |
+| 2026-09 | 14,809.40 | 609 | 754 |
+| 2026-10 | 15,216.00 | 671 | 817 |
 | 2026-11 | 941.10 | 50 | 60 |
 
+August–October revenue decreased because eight orders were changed to `refunded`. November appears as a new month.
 
+**Important:** Run the regular pipeline first and the incremental pipeline afterward. If the regular pipeline is run again after incremental loading, it may restore older order statuses from the original CSV files.
 
-Avqust-oktyabr gəliri azaldı, çünki 8 sifariş geri qaytarılıb. Noyabr yeni görünür.
+To start from scratch, delete `bookstore.db`.
 
+## Bonus 2: Automated Data Quality Checks
 
+`checks.py` runs automatically after each load and validates the data.
 
-\*\*Qeyd:\*\* əvvəl adi yükləmə, sonra `--incremental` işlədin. Adi yükləməni inkrementaldan sonra yenidən işlətsəniz, köhnə fayl statusları yenə `completed` edər (çünki həmin fayl köhnə vəziyyətdir). Sıfırdan başlamaq üçün `bookstore.db`-ni silin.
+### Errors
 
+These checks must return 0, otherwise the pipeline fails:
 
+- Negative or zero quantities
+- Orders referencing nonexistent books
+- Orders referencing nonexistent customers
+- Duplicate `order_id` values
+- Incorrect `line_total` values
+- Missing product prices
+- Order prices that do not match catalog prices
 
-\## Bonus 2: avtomatik yoxlamalar
+### Warnings
 
+These are known data issues that are reported but do not stop the pipeline:
 
+| Warning | Initial Load | After Incremental Load |
+|---|---:|---:|
+| Orders without a customer | 44 | 45 |
+| Rejected orders | 26 | 26 |
 
-`checks.py` hər yükləmədən sonra özü işləyir. Hər yoxlama səhv sətirlərin sayını tapır və say 0 olmalıdır.
+This helps distinguish actual data integrity errors from known data limitations.
 
+## What I Would Improve
 
+If I had more time, I would:
 
-\- \*\*Xəta\*\* (0 olmalıdır, yoxsa skript xəta ilə bitir): mənfi və ya sıfır miqdar, bazada olmayan kitab, bazada olmayan müştəri, təkrar `order\_id`, səhv `line\_total`, qiyməti boş kitab, sifariş qiymətinin kitab qiymətindən fərqli olması.
+- Add PostgreSQL and Docker Compose so the project could run with `docker compose up`.
+- Write automated unit tests for cleaning functions, including date parsing, city normalization, and price conversion.
+- Store raw CSV data in the database before cleaning, so the original data remains available for auditing.
+- Handle refunds as separate events that subtract from revenue, instead of simply excluding refunded orders.
+- Investigate negative quantities and missing customer IDs with the data owner rather than relying on assumptions.
 
-\- \*\*Xəbərdarlıq\*\* (bildiyim problemlərdir, yalnız sayını göstərir): müştərisi boş sifarişlər (ilk yükləmədə 44, inkrementaldan sonra 45) və rədd edilmiş sifarişlər (26).
+## Tools & Technologies
 
+- **Python** — Data cleaning, transformation, pipeline logic
+- **Pandas** — CSV processing and data cleaning
+- **SQLite** — Database storage
+- **SQL** — Business analysis and reporting
+- **Git & GitHub** — Version control
 
+## Time & AI Usage
 
-\## Daha çox vaxtım olsaydı
+- Spent approximately 6 hours on the project.
+- Used Claude as an AI assistant for research, coding, and explanations.
+- Reviewed and understood the code rather than using it without checking.
 
-
-
-\- PostgreSQL və `docker compose up` ilə işə salma əlavə edərdim. Bu versiyada Docker yoxdur.
-
-\- Təmizləmə funksiyaları üçün avtomatik testlər yazardım (tarix formatları, şəhər adları, qiymət oxuma).
-
-\- CSV-ləri əvvəl olduğu kimi bazaya yazıb təmizləməni ondan sonra edərdim. Beləliklə orijinal məlumat həmişə bazada qalardı.
-
-\- Geri qaytarmaları gəlirdən çıxılan ayrıca hadisə kimi saxlayardım. İndi onlar sadəcə hesaba daxil edilmir.
-
-\- Mənfi miqdar və boş müştəri haqqında məlumatın sahibindən soruşardım, çünki bunlar mənim fərziyyələrimdir.
-
-
-
-\## Sərf olunan vaxt və AI istifadəsi
-
-
-
-\- Tapşırığa təxminən \*\*6\*\* sərf etdim.
-
-\- AI alətindən (Claude) məlumatı araşdırmaq, kodu yazmaq və izah etmək üçün istifadə etdim. Kodun hər sətrini oxuyub başa düşdüm.
-
+---
