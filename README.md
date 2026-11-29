@@ -41,7 +41,7 @@ python pipeline.py --incremental
 python -m unittest discover tests
 ```
 
-The pipeline can be run multiple times, in any order, without duplicating data or losing updates. To start from scratch, delete `bookstore.db`. The tests use a temporary database and do not touch `bookstore.db`.
+Run `python pipeline.py` first. After that, every command can be repeated any number of times without duplicating data or losing updates (the incremental load refuses to run on an empty database). To start from scratch, delete `bookstore.db`. The tests use a temporary database and do not touch `bookstore.db`.
 
 ## Project Structure
 
@@ -137,7 +137,7 @@ rejected_orders
 
 ### Tables
 
-- **`fact_orders`** — Contains order data, including quantity, price, status, timestamp, and line total. Each order contains only one book, so a separate order-items table was unnecessary for this dataset.
+- **`fact_orders`** — Contains order data, including quantity, price, status, timestamp, line total, and the source file each row came from. Each order contains only one book, so a separate order-items table was unnecessary for this dataset.
 - **`dim_customer`** — Contains customer information such as name, city, signup date, and email.
 - **`dim_product`** — Contains book information such as title, category, and price.
 - **`rejected_orders`** — Stores records that could not be loaded into the main database, together with the reason and raw row data.
@@ -169,16 +169,12 @@ I used SQLite's upsert functionality:
 INSERT INTO fact_orders (...)
 VALUES (...)
 ON CONFLICT(order_id) DO UPDATE SET ...
+WHERE excluded.source_file >= fact_orders.source_file
 ```
 
 If an order does not exist, it is inserted. If it already exists, its values are updated instead of inserting a duplicate.
 
-Each row in `fact_orders` also stores `source_file`, the CSV it came from. The upsert only overwrites an existing order when the incoming file is the same or newer:
-
-```sql
-ON CONFLICT(order_id) DO UPDATE SET ...
-WHERE excluded.source_file >= fact_orders.source_file
-```
+Each row in `fact_orders` also stores `source_file`, the CSV it came from. The `WHERE` clause means an existing order is only overwritten when the incoming file is the same or newer.
 
 File names sort by date (`orders_2026_08_10.csv` < `orders_2026_11_01.csv`), so re-running the original load after the incremental load cannot bring back old statuses.
 
@@ -189,6 +185,8 @@ All database writes are performed within a transaction, so if an error occurs du
 ## SQL Analysis
 
 I wrote five SQL queries to answer business questions about the bookstore.
+
+The tables below show the results after the initial load (`python pipeline.py`). After the incremental load, the revenue figures change because new November orders are added and eight orders become refunded (see Bonus 1); question 4 stays the same.
 
 ### 1. Monthly Revenue and Order Count
 
@@ -321,8 +319,6 @@ August–October revenue decreased because eight orders were changed to `refunde
 
 The loads are order-safe: if the regular pipeline is run again after the incremental load, older CSV data does not overwrite the newer statuses (see Idempotency). This is tested automatically.
 
-To start from scratch, delete `bookstore.db`.
-
 ## Bonus 2: Automated Data Quality Checks
 
 `checks.py` runs automatically after each load and validates the data.
@@ -367,12 +363,10 @@ If I had more time, I would:
 - **Pandas** — CSV processing and data cleaning
 - **SQLite** — Database storage
 - **SQL** — Business analysis and reporting
+- **unittest** — Automated tests for cleaning rules and the pipeline
 - **Git & GitHub** — Version control
 
 ## Time & AI Usage
 
 - Spent approximately 6 hours on the project.
-- Used Claude as an AI assistant for research, coding, and explanations.
-- Reviewed and understood the code rather than using it without checking.
-
----
+- Used Claude as an AI assistant for research, coding, debugging, writing tests, and explanations.

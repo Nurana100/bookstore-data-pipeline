@@ -34,6 +34,15 @@ class TestPipeline(unittest.TestCase):
         conn.close()
         return snap
 
+    def test_incremental_on_empty_db_fails_and_loads_nothing(self):
+        env = {**os.environ, "BOOKSTORE_DB": self.db}
+        r = subprocess.run([sys.executable, str(ROOT / "pipeline.py"), "--incremental"],
+                           env=env, capture_output=True, text=True, cwd=ROOT)
+        self.assertNotEqual(r.returncode, 0)
+        snap = self.snapshot()
+        self.assertEqual(snap["fact_orders"], [])
+        self.assertEqual(snap["rejected_orders"], [])
+
     def test_initial_load_twice_is_identical(self):
         self.run_pipeline()
         first = self.snapshot()

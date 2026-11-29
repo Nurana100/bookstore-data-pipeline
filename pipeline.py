@@ -96,6 +96,8 @@ def incremental_load(conn, log):
     Eyni upsert hər ikisini həll edir: yeni order_id -> əlavə, köhnə -> yenilə."""
     known_products = {r[0] for r in conn.execute("SELECT product_id FROM dim_product")}
     known_customers = {r[0] for r in conn.execute("SELECT customer_id FROM dim_customer")}
+    if not known_products:
+        raise SystemExit("Xəta: baza boşdur. Əvvəl ilk yükləməni işlədin: python pipeline.py")
     existing = {r[0]: r[1] for r in conn.execute("SELECT order_id, status FROM fact_orders")}
 
     orders, rejected = clean_orders(read_csv(INCREMENTAL_ORDERS),
