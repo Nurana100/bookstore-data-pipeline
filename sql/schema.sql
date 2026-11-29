@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS fact_orders (
     quantity    INTEGER NOT NULL CHECK (quantity > 0),
     unit_price  REAL NOT NULL,
     line_total  REAL NOT NULL,                          -- quantity * unit_price
-    status      TEXT NOT NULL CHECK (status IN ('completed', 'cancelled', 'refunded'))
+    status      TEXT NOT NULL CHECK (status IN ('completed', 'cancelled', 'refunded')),
+    source_file TEXT NOT NULL                           -- hansı CSV-dən gəlib; köhnə fayl yenisini əzməsin deyə
 );
 
 -- Yüklənməyən (karantinə alınan) sifarişlər: səbəbi ilə birlikdə saxlanır

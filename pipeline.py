@@ -9,6 +9,7 @@ Səbəb: hər cədvəldə PRIMARY KEY var və yazarkən "UPSERT" işlədirik
 (sətir varsa yenilə, yoxdursa əlavə et).
 """
 import argparse
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -20,8 +21,13 @@ from cleaning import clean_customers, clean_orders, clean_products, fill_missing
 
 ROOT = Path(__file__).parent
 RAW = ROOT / "data" / "raw"
-DB_PATH = ROOT / "bookstore.db"
+DB_PATH = Path(os.environ.get("BOOKSTORE_DB", ROOT / "bookstore.db"))
 SCHEMA = ROOT / "sql" / "schema.sql"
+
+# Fayl adları tarixə görə sıralanır (08_10 < 11_01), buna görə mətn müqayisəsi
+# "hansı fayl daha yenidir" sualına cavab verir.
+INITIAL_ORDERS = "orders_2026_08_10.csv"
+INCREMENTAL_ORDERS = "orders_2026_11_01.csv"
 
 
 def read_csv(name: str) -> pd.DataFrame:
@@ -33,13 +39,19 @@ def read_csv(name: str) -> pd.DataFrame:
 # Yazma funksiyaları (UPSERT)
 # ---------------------------------------------------------------------------
 
-def upsert(conn, table: str, df: pd.DataFrame, key: str):
-    """df-in sətirlərini cədvələ yaz: key eynidirsə digər sütunları yenilə."""
+def upsert(conn, table: str, df: pd.DataFrame, key: str, guard: str = None):
+    """df-in sətirlərini cədvələ yaz: key eynidirsə digər sütunları yenilə.
+
+    guard: sütun adı. Verilərsə, mövcud sətir yalnız yeni məlumat köhnədən
+    GERİDƏ DEYİLSƏ yenilənir (excluded.guard >= cədvəl.guard). Beləliklə köhnə
+    fayl yenidən işlədilsə, yeni faylın yazdığı statusları əzə bilməz.
+    """
     cols = list(df.columns)
     placeholders = ", ".join("?" for _ in cols)
     updates = ", ".join(f"{c} = excluded.{c}" for c in cols if c != key)
+    where = f" WHERE excluded.{guard} >= {table}.{guard}" if guard else ""
     sql = (f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({placeholders}) "
-           f"ON CONFLICT({key}) DO UPDATE SET {updates}")
+           f"ON CONFLICT({key}) DO UPDATE SET {updates}{where}")
     # pandas None/NaN -> SQL NULL
     rows = [tuple(None if pd.isna(v) else v for v in row) for row in df.itertuples(index=False)]
     conn.executemany(sql, rows)
@@ -64,17 +76,18 @@ def initial_load(conn, log):
 
     # Sifarişləri təmizləmək üçün hansı müştəri/məhsulların mövcud olduğunu bilməliyik
     orders, rejected = clean_orders(
-        read_csv("orders_2026_08_10.csv"),
+        read_csv(INITIAL_ORDERS),
         known_products=set(products["product_id"]),
         known_customers=set(customers["customer_id"]),
         log=log,
     )
     products = fill_missing_prices(products, orders, log)
+    orders["source_file"] = INITIAL_ORDERS
 
     # Sıra vacibdir: əvvəl ölçülər, sonra fakt (xarici açar üçün)
     upsert(conn, "dim_customer", customers, key="customer_id")
     upsert(conn, "dim_product", products, key="product_id")
-    upsert(conn, "fact_orders", orders, key="order_id")
+    upsert(conn, "fact_orders", orders, key="order_id", guard="source_file")
     save_rejected(conn, rejected)
 
 
@@ -85,15 +98,16 @@ def incremental_load(conn, log):
     known_customers = {r[0] for r in conn.execute("SELECT customer_id FROM dim_customer")}
     existing = {r[0]: r[1] for r in conn.execute("SELECT order_id, status FROM fact_orders")}
 
-    orders, rejected = clean_orders(read_csv("orders_2026_11_01.csv"),
+    orders, rejected = clean_orders(read_csv(INCREMENTAL_ORDERS),
                                     known_products, known_customers, log)
 
+    orders["source_file"] = INCREMENTAL_ORDERS
     new = orders[~orders["order_id"].isin(existing)]
     changed = orders[orders["order_id"].isin(existing)
                      & (orders["order_id"].map(existing) != orders["status"])]
     log.append(f"incremental: {len(new)} yeni sifariş, {len(changed)} sifarişin statusu dəyişdi")
 
-    upsert(conn, "fact_orders", orders, key="order_id")
+    upsert(conn, "fact_orders", orders, key="order_id", guard="source_file")
     save_rejected(conn, rejected)
 
 
