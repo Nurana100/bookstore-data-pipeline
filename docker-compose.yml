@@ -1,0 +1,12 @@
+services:
+  pipeline:
+    build: .
+    environment:
+      # The database lives in a named volume, so it survives between runs
+      # and the incremental load can be run on top of it.
+      BOOKSTORE_DB: /data/bookstore.db
+    volumes:
+      - bookstore_data:/data
+
+volumes:
+  bookstore_data:

@@ -43,6 +43,29 @@ python -m unittest discover tests
 
 Run `python pipeline.py` first. After that, every command can be repeated any number of times without duplicating data or losing updates (the incremental load refuses to run on an empty database). To start from scratch, delete `bookstore.db`. The tests use a temporary database and do not touch `bookstore.db`.
 
+### Run with Docker (Bonus 3)
+
+If you have Docker installed, no Python setup is needed:
+
+```bash
+# Clean + load the data, then print the five SQL query results
+docker compose up --build
+
+# Load the November 1 data on top of the existing database
+docker compose run --rm pipeline python pipeline.py --incremental
+
+# Show the updated query results
+docker compose run --rm pipeline python run_queries.py
+
+# Run the automated tests inside the container
+docker compose run --rm pipeline python -m unittest discover tests
+
+# Start from scratch (deletes the database volume)
+docker compose down -v
+```
+
+The database is stored in a Docker volume, so it survives between commands.
+
 ## Project Structure
 
 ```text
@@ -69,6 +92,8 @@ bookstore-data-pipeline/
 │   ├── test_cleaning.py     # Unit tests: dates, prices, city/category mapping
 │   └── test_pipeline.py     # End-to-end tests: idempotency and incremental loading
 │
+├── Dockerfile               # Container image (Python + pandas)
+├── docker-compose.yml       # `docker compose up` runs the pipeline and queries
 ├── requirements.txt
 └── bookstore.db              # SQLite database (generated)
 ```
@@ -350,7 +375,7 @@ This helps distinguish actual data integrity errors from known data limitations.
 
 If I had more time, I would:
 
-- Add PostgreSQL and Docker Compose so the project could run with `docker compose up`.
+- Replace SQLite with PostgreSQL as a separate Docker Compose service, which would suit multiple users and larger data.
 - Extend the automated tests (currently unit tests for cleaning and end-to-end idempotency tests) to cover customer deduplication and the SQL queries.
 - Replace file-name ordering with a proper `loaded_at` / batch-id column so versioning does not depend on file naming.
 - Store raw CSV data in the database before cleaning, so the original data remains available for auditing.
@@ -364,6 +389,7 @@ If I had more time, I would:
 - **SQLite** — Database storage
 - **SQL** — Business analysis and reporting
 - **unittest** — Automated tests for cleaning rules and the pipeline
+- **Docker Compose** — One-command setup
 - **Git & GitHub** — Version control
 
 ## Time & AI Usage
