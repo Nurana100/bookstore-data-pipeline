@@ -36,9 +36,12 @@ python run_queries.py
 
 # 3. (Bonus) Load the November 1 data incrementally
 python pipeline.py --incremental
+
+# 4. (Optional) Run the automated tests
+python -m unittest discover tests
 ```
 
-The pipeline can be run multiple times without duplicating data. To start from scratch, delete `bookstore.db`.
+The pipeline can be run multiple times, in any order, without duplicating data or losing updates. To start from scratch, delete `bookstore.db`. The tests use a temporary database and do not touch `bookstore.db`.
 
 ## Project Structure
 
@@ -61,6 +64,10 @@ bookstore-data-pipeline/
 │       ├── q3_revenue_by_city.sql
 │       ├── q4_repeat_customers.sql
 │       └── q5_top_book_per_category.sql
+│
+├── tests/
+│   ├── test_cleaning.py     # Unit tests: dates, prices, city/category mapping
+│   └── test_pipeline.py     # End-to-end tests: idempotency and incremental loading
 │
 ├── requirements.txt
 └── bookstore.db              # SQLite database (generated)
@@ -117,7 +124,7 @@ dim_customer
        ▼
 fact_orders
 (order_id, order_ts, customer_id, product_id,
- quantity, unit_price, line_total, status)
+ quantity, unit_price, line_total, status, source_file)
        │
        │
        ▼
@@ -166,7 +173,16 @@ ON CONFLICT(order_id) DO UPDATE SET ...
 
 If an order does not exist, it is inserted. If it already exists, its values are updated instead of inserting a duplicate.
 
-I tested this by running the pipeline twice and comparing the database contents. The tables remained unchanged after the second run.
+Each row in `fact_orders` also stores `source_file`, the CSV it came from. The upsert only overwrites an existing order when the incoming file is the same or newer:
+
+```sql
+ON CONFLICT(order_id) DO UPDATE SET ...
+WHERE excluded.source_file >= fact_orders.source_file
+```
+
+File names sort by date (`orders_2026_08_10.csv` < `orders_2026_11_01.csv`), so re-running the original load after the incremental load cannot bring back old statuses.
+
+This is covered by automated tests (`tests/test_pipeline.py`): running each load twice leaves all tables identical, and running initial -> incremental -> initial again keeps the refunded statuses.
 
 All database writes are performed within a transaction, so if an error occurs during loading, incomplete changes are not left in the database.
 
@@ -303,7 +319,7 @@ After incremental loading, the monthly revenue query returns:
 
 August–October revenue decreased because eight orders were changed to `refunded`. November appears as a new month.
 
-**Important:** Run the regular pipeline first and the incremental pipeline afterward. If the regular pipeline is run again after incremental loading, it may restore older order statuses from the original CSV files.
+The loads are order-safe: if the regular pipeline is run again after the incremental load, older CSV data does not overwrite the newer statuses (see Idempotency). This is tested automatically.
 
 To start from scratch, delete `bookstore.db`.
 
@@ -339,7 +355,8 @@ This helps distinguish actual data integrity errors from known data limitations.
 If I had more time, I would:
 
 - Add PostgreSQL and Docker Compose so the project could run with `docker compose up`.
-- Write automated unit tests for cleaning functions, including date parsing, city normalization, and price conversion.
+- Extend the automated tests (currently unit tests for cleaning and end-to-end idempotency tests) to cover customer deduplication and the SQL queries.
+- Replace file-name ordering with a proper `loaded_at` / batch-id column so versioning does not depend on file naming.
 - Store raw CSV data in the database before cleaning, so the original data remains available for auditing.
 - Handle refunds as separate events that subtract from revenue, instead of simply excluding refunded orders.
 - Investigate negative quantities and missing customer IDs with the data owner rather than relying on assumptions.
